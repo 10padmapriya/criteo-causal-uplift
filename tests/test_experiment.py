@@ -191,3 +191,130 @@ def test_analyze_end_to_end(sim):
     pm = experiment.pm_table(t)
     assert list(pm["Outcome"]) == ["Visit", "Conversion"]
     assert isinstance(pm, pd.DataFrame)
+
+
+# --------------------------------------------------------------------------- CUPED
+
+
+def test_cuped_unbiased_over_repeated_draws_and_narrower():
+    # Covariates explain visit, so CUPED must keep the mean and cut the SE.
+    raw, adj, shrink = [], [], []
+    for seed in range(40):
+        d = synthetic.simulate(n=40_000, effect="constant", base_visit=0.2, seed=100 + seed)
+        truth = synthetic.true_effects(d)["itt"]
+        c = experiment.cuped(d, "visit")
+        raw.append(c["abs_lift_raw"] - truth)
+        adj.append(c["abs_lift"] - truth)
+        shrink.append(c["ci_shrinkage"])
+    # mean error near 0 relative to the sampling noise of the mean of 40 draws
+    assert abs(np.mean(adj)) < 3 * np.std(adj) / np.sqrt(40)
+    assert np.std(adj) < np.std(raw)
+    assert np.mean(shrink) > 0.03
+
+
+def test_cuped_matches_ols_with_treatment_and_covariates(sim):
+    # Pooled theta CUPED equals the treatment coefficient of OLS(y ~ t + X) up to
+    # the small term from chance imbalance; on 100k randomized rows they agree closely.
+    import statsmodels.api as sm
+
+    X = sm.add_constant(sim[["treatment"] + synthetic.FEATURES].astype(float))
+    # HC2 robust SE: the regression analogue of the unpooled (Neyman) SE. The classical
+    # OLS SE assumes equal variance in both arms, which an 85/15 split with an effect breaks.
+    ols = sm.OLS(sim["visit"].astype(float), X).fit(cov_type="HC2")
+    c = experiment.cuped(sim, "visit")
+    assert c["abs_lift"] == pytest.approx(ols.params["treatment"], abs=2e-4)
+    assert c["abs_se"] == pytest.approx(ols.bse["treatment"], rel=0.05)
+
+
+def test_cuped_with_useless_covariates_changes_little():
+    rng = np.random.default_rng(3)
+    d = synthetic.simulate(n=50_000, seed=4)
+    d[synthetic.FEATURES] = rng.normal(size=(len(d), len(synthetic.FEATURES)))
+    c = experiment.cuped(d, "visit")
+    assert abs(c["ci_shrinkage"]) < 0.01
+    assert c["abs_lift"] == pytest.approx(c["abs_lift_raw"], abs=3 * c["abs_se"] / 10)
+
+
+def test_cuped_refuses_exposure(sim):
+    with pytest.raises(ValueError, match="post treatment"):
+        experiment.cuped(sim, "visit", covariates=["f0", "exposure"])
+
+
+# --------------------------------------------------------------- effect on exposed
+
+
+def test_effect_on_exposed_recovers_truth_and_covers():
+    hits, errs = 0, []
+    for seed in range(30):
+        d = synthetic.simulate(n=60_000, effect="heterogeneous", tau=0.2, seed=300 + seed)
+        truth = d.loc[d["exposure"] == 1, "tau_exposed"].mean()  # effect on the exposed
+        r = experiment.effect_on_exposed(d, "visit", n_boot=500, seed=seed)
+        errs.append(r["effect_on_exposed"] - truth)
+        hits += r["boot_ci_low"] <= truth <= r["boot_ci_high"]
+    assert abs(np.mean(errs)) < 3 * np.std(errs) / np.sqrt(30)
+    assert hits >= 24  # nominal 95% of 30 is 28.5; allow Monte Carlo slack
+
+
+def test_effect_on_exposed_is_itt_over_exposure_rate(sim):
+    r = experiment.effect_on_exposed(sim, "visit", n_boot=200)
+    t = sim["treatment"] == 1
+    itt = sim.loc[t, "visit"].mean() - sim.loc[~t, "visit"].mean()
+    e = sim.loc[t, "exposure"].mean()
+    assert r["itt"] == pytest.approx(itt)
+    assert r["exposure_rate_treated"] == pytest.approx(e)
+    assert r["effect_on_exposed"] == pytest.approx(itt / e)
+
+
+def test_effect_on_exposed_bootstrap_agrees_with_delta_and_row_bootstrap():
+    d = synthetic.simulate(n=20_000, tau=0.2, seed=8)
+    r = experiment.effect_on_exposed(d, "visit", n_boot=4000, seed=1)
+    assert r["boot_se"] == pytest.approx(r["delta_se"], rel=0.1)
+    # The cell count bootstrap must match a plain row bootstrap.
+    rng = np.random.default_rng(2)
+    t = d[d["treatment"] == 1].reset_index(drop=True)
+    c = d[d["treatment"] == 0].reset_index(drop=True)
+    draws = []
+    for _ in range(400):
+        bt = t.iloc[rng.integers(0, len(t), len(t))]
+        bc = c.iloc[rng.integers(0, len(c), len(c))]
+        draws.append((bt["visit"].mean() - bc["visit"].mean()) / bt["exposure"].mean())
+    assert np.std(draws, ddof=1) == pytest.approx(r["boot_se"], rel=0.15)
+
+
+def test_effect_on_exposed_rejects_exposed_controls(sim):
+    bad = sim.copy()
+    bad.loc[bad.index[bad["treatment"] == 0][0], "exposure"] = 1
+    with pytest.raises(ValueError, match="one sided"):
+        experiment.effect_on_exposed(bad)
+
+
+# ------------------------------------------------------------------------- peeking
+
+
+def test_peeking_inflates_false_positives_but_fixed_horizon_does_not():
+    r = experiment.peeking_simulation(n_experiments=4000, n_days=14, users_per_day=5000, seed=1)
+    assert r["rate_fixed_horizon"] == pytest.approx(0.05, abs=0.012)
+    assert r["rate_peeking"] > 0.15
+    looks = np.array(r["fpr_by_looks"])
+    assert looks[0] == pytest.approx(0.05, abs=0.012)  # one look is a fixed horizon test
+    assert (np.diff(looks) >= 0).all()  # more looks never lower the rate
+
+
+def test_peeking_with_real_effect_reports_power():
+    r = experiment.peeking_simulation(
+        n_experiments=2000, n_days=7, users_per_day=50_000, true_lift=0.005, seed=2
+    )
+    assert r["rate_fixed_horizon"] > 0.8
+    assert r["rate_peeking"] >= r["rate_fixed_horizon"]
+
+
+# ------------------------------------------------------------------------ pipeline
+
+
+def test_analyze_includes_cuped_and_exposed_and_results_table(sim):
+    res = experiment.analyze(sim, n_boot=200)
+    assert list(res["cuped"]["outcome"]) == ["visit", "conversion"]
+    assert list(res["exposed"]["outcome"]) == ["visit", "conversion"]
+    tbl = experiment.results_table(res)
+    assert {"CI shrinkage", "Effect on exposed (pts) [95% CI]"} <= set(tbl.columns)
+    assert len(tbl) == 2

@@ -25,6 +25,10 @@ experiment:
   treated_share_design: 0.85   # SRM is tested against this, never 0.50
   alpha: 0.05
   power: 0.80
+  n_boot: 2000                 # bootstrap draws for the effect on exposed CI
+  peeking:
+    n_experiments: 10000       # simulated A/A tests
+    n_days: 14                 # one look per day
 
 observational:
   n_simulations: 100

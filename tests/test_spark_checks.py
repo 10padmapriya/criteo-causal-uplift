@@ -86,3 +86,22 @@ def test_run_end_to_end(tmp_path, spark, sim):
     assert all(res["pandas_checks"].values())
     assert isinstance(res["feature_means"], pd.DataFrame)
     assert json.loads((tmp_path / "spark_checks.json").read_text())["srm"]["p_treated_design"]
+
+
+def test_itt_by_arm_matches_pandas_itt(sdf, sim):
+    from src import experiment
+
+    s = spark_checks.itt_by_arm(sdf)
+    p = pd.DataFrame([experiment.itt(sim, y) for y in experiment.OUTCOMES])
+    res = spark_checks.compare_itt(s, p)
+    assert len(res) == 12 and all(res.values())
+
+
+def test_compare_itt_flags_mismatch(sdf, sim):
+    from src import experiment
+
+    s = spark_checks.itt_by_arm(sdf)
+    p = pd.DataFrame([experiment.itt(sim, y) for y in experiment.OUTCOMES])
+    p.loc[p["outcome"] == "visit", "abs_lift"] *= 1.001
+    res = spark_checks.compare_itt(s, p)
+    assert not res["visit.abs_lift"] and res["conversion.abs_lift"]
