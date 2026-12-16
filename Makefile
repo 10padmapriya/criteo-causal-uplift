@@ -38,8 +38,9 @@ experiment: ## SRM, balance, ITT, MDE, Holm, CUPED, effect on exposed, peeking (
 	$(PY) -m src.experiment
 	$(PY) -m src.experiment --full
 
-nb01: ## execute notebooks/01_experiment.ipynb in place on the full data (Phase 1)
-	$(PY) -m jupyter nbconvert --to notebook --execute --inplace notebooks/01_experiment.ipynb
+nb01: ## execute notebooks/01_experiment.ipynb in place with the .venv kernel (Phase 1)
+	PATH="$(CURDIR)/$(VENV)/bin:$$PATH" JUPYTER_PATH="$(CURDIR)/$(VENV)/share/jupyter" \
+		$(PY) -m jupyter nbconvert --to notebook --execute --inplace notebooks/01_experiment.ipynb
 
 # Grows as phases land: experiment, observational, uplift, policy, report.
 all: lint test data experiment spark nb01 ## full pipeline from a fresh clone
