@@ -61,8 +61,12 @@ def balance_table(
       (Rubin's 0.5 to 2). SMD only compares centres; two arms can share a mean
       and still have different spreads, which this catches.
 
-    No p values on purpose: with millions of rows any difference is significant,
-    so significance says nothing about whether the imbalance matters.
+    * ``z``: the difference in means over its standard error. With millions of
+      rows a practically tiny SMD can still be far beyond chance; ``|z| > 4``
+      under true randomization is vanishingly rare, so a large ``z`` says the
+      arms differ systematically (for example pooled tests with different
+      treated shares) even when the SMD rule does not flag it. Size is judged
+      by the SMD, chance by ``z``.
     """
     t = df[treatment] == 1
     g_t, g_c = df.loc[t, features], df.loc[~t, features]
@@ -78,6 +82,10 @@ def balance_table(
         (out["var_treated"] + out["var_control"]) / 2
     )
     out["variance_ratio"] = out["var_treated"] / out["var_control"]
+    n_t, n_c = int(t.sum()), int((~t).sum())
+    out["z"] = (out["mean_treated"] - out["mean_control"]) / np.sqrt(
+        out["var_treated"] / n_t + out["var_control"] / n_c
+    )
     out["smd_flag"] = out["smd"].abs() > smd_threshold
     lo, hi = vr_bounds
     out["vr_flag"] = (out["variance_ratio"] < lo) | (out["variance_ratio"] > hi)
@@ -196,6 +204,7 @@ def cuped(
         raise ValueError("exposure is post treatment and must never be a CUPED covariate")
     X = df[covariates].to_numpy(dtype=float)
     y = df[outcome].to_numpy(dtype=float)
+    t_mask = df[treatment].to_numpy() == 1
     Xc = X - X.mean(axis=0)
     theta, *_ = np.linalg.lstsq(Xc, y - y.mean(), rcond=None)
     adj = df[[treatment]].copy()
@@ -213,8 +222,73 @@ def cuped(
         var_reduction=float(1 - np.var(adj[outcome]) / np.var(y)),
         ci_shrinkage=float(1 - width_adj / width_raw),
         theta=dict(zip(covariates, map(float, theta), strict=True)),
+        # Raw minus CUPED lift = theta . (mean_X_treated - mean_X_control), per feature.
+        # Near zero under randomization; a large value means the arms differ in X.
+        shift_by_feature=dict(
+            zip(
+                covariates,
+                map(float, theta * (X[t_mask].mean(0) - X[~t_mask].mean(0))),
+                strict=True,
+            )
+        ),
     )
     return out
+
+
+# ------------------------------------------------------------ predictability
+def treatment_predictability(
+    df: pd.DataFrame,
+    features: list[str] = FEATURES,
+    treatment: str = "treatment",
+    n_permutations: int = 20,
+    n_folds: int = 3,
+    max_rows: int = 500_000,
+    seed: int = 0,
+) -> dict:
+    """Can pre treatment features predict assignment? Under randomization, no.
+
+    Fits LightGBM to predict ``treatment`` from the features and reports the
+    out of fold ROC AUC. Under true randomization the AUC is 0.5 up to noise; the
+    noise level is measured directly by refitting with ``treatment`` shuffled
+    ``n_permutations`` times. ``z = (auc - mean_null) / sd_null`` above about 4
+    means assignment depends on the features, for example because the data
+    pools tests with different treated shares and the features encode the test.
+
+    A joint check: twelve small SMDs can add up to a clearly predictable
+    assignment. Uses at most ``max_rows`` rows (a random subset) to stay fast.
+    """
+    from lightgbm import LGBMClassifier
+    from sklearn.metrics import roc_auc_score
+    from sklearn.model_selection import StratifiedKFold
+
+    rng = np.random.default_rng(seed)
+    if len(df) > max_rows:
+        df = df.iloc[rng.choice(len(df), max_rows, replace=False)]
+    X = df[features].to_numpy(dtype=float)
+    y = df[treatment].to_numpy().astype(int)
+
+    def oof_auc(target: np.ndarray, s: int) -> float:
+        pred = np.zeros(len(target))
+        folds = StratifiedKFold(n_folds, shuffle=True, random_state=s)
+        for tr, te in folds.split(X, target):
+            m = LGBMClassifier(
+                n_estimators=100, num_leaves=31, learning_rate=0.1, random_state=s, verbose=-1
+            )
+            m.fit(X[tr], target[tr])
+            pred[te] = m.predict_proba(X[te])[:, 1]
+        return float(roc_auc_score(target, pred))
+
+    auc = oof_auc(y, seed)
+    null = np.array([oof_auc(rng.permutation(y), seed + 1 + k) for k in range(n_permutations)])
+    sd = float(null.std(ddof=1)) if n_permutations > 1 else float("nan")
+    return {
+        "auc": auc,
+        "null_mean": float(null.mean()),
+        "null_sd": sd,
+        "z": float((auc - null.mean()) / sd) if sd > 0 else float("nan"),
+        "n_rows": int(len(y)),
+        "n_permutations": n_permutations,
+    }
 
 
 # ------------------------------------------------------------- effect on exposed
@@ -474,6 +548,8 @@ def main() -> None:
         n_boot=exp["n_boot"],
         seed=cfg["seed"],
     )
+    res["predictability"] = treatment_predictability(df, seed=cfg["seed"])
+    res["cuped_shift_visit"] = cuped(df, "visit")["shift_by_feature"]
     pk = exp["peeking"]
     res["peeking"] = peeking_simulation(
         n_experiments=pk["n_experiments"],
@@ -499,6 +575,8 @@ def main() -> None:
                 "cuped": res["cuped"].to_dict(orient="records"),
                 "exposed": res["exposed"].to_dict(orient="records"),
                 "peeking": res["peeking"],
+                "predictability": res["predictability"],
+                "cuped_shift_visit": res["cuped_shift_visit"],
             },
             indent=2,
             default=str,
@@ -508,6 +586,14 @@ def main() -> None:
     print("SRM:", json.dumps(res["srm"]))
     print(res["balance"].to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     print(summary.to_string(index=False))
+    pr = res["predictability"]
+    print(
+        f"Treatment predictability from f0 to f11: AUC {pr['auc']:.4f} vs shuffled "
+        f"{pr['null_mean']:.4f} +/- {pr['null_sd']:.4f} (z = {pr['z']:.1f})"
+    )
+    shift = pd.Series(res["cuped_shift_visit"]).sort_values(key=abs, ascending=False)
+    print("CUPED visit shift (raw - adjusted, pts) by feature:")
+    print((100 * shift).round(4).to_string())
     p = res["peeking"]
     print(
         f"Peeking ({p['n_days']} daily looks, A/A): false positive rate "

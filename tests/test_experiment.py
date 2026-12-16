@@ -318,3 +318,50 @@ def test_analyze_includes_cuped_and_exposed_and_results_table(sim):
     tbl = experiment.results_table(res)
     assert {"CI shrinkage", "Effect on exposed (pts) [95% CI]"} <= set(tbl.columns)
     assert len(tbl) == 2
+
+
+# ------------------------------------------------- pooled tests and predictability
+
+
+def _pooled_tests(n_each: int = 60_000, seed: int = 0) -> pd.DataFrame:
+    """Two randomized tests pooled together, like Criteo's data.
+
+    Each test is a valid experiment, but test A treats 95% of users and has a
+    higher baseline (f0 shifted up), test B treats 60% and has a lower baseline.
+    Pooled, treated users come disproportionately from A, so the naive pooled
+    difference overstates the effect even though no user was assigned non randomly
+    within a test.
+    """
+    # Different baselines per test; f0 is shifted so that it identifies the test.
+    a = synthetic.simulate(n=n_each, treated_share=0.95, base_visit=0.35, seed=seed)
+    b = synthetic.simulate(n=n_each, treated_share=0.60, base_visit=0.10, seed=seed + 1)
+    a["f0"] += 0.75
+    b["f0"] -= 0.75
+    return pd.concat([a, b], ignore_index=True)
+
+
+def test_balance_z_is_small_under_randomization(sim):
+    assert experiment.balance_table(sim)["z"].abs().max() < 4.5
+
+
+def test_predictability_is_chance_under_randomization():
+    d = synthetic.simulate(n=40_000, seed=21)
+    r = experiment.treatment_predictability(d, n_permutations=8, seed=1)
+    assert abs(r["auc"] - 0.5) < 0.02
+    assert abs(r["z"]) < 4
+
+
+def test_pooled_tests_are_detected_and_cuped_moves_toward_truth():
+    d = _pooled_tests()
+    truth = d["tau_itt"].mean()
+    b = experiment.balance_table(d).set_index("feature")
+    assert b.loc["f0", "z"] > 10  # f0 encodes the test, so it differs by arm
+    r = experiment.treatment_predictability(d, n_permutations=8, seed=1)
+    assert r["auc"] > 0.6 and r["z"] > 10
+    c = experiment.cuped(d, "visit")
+    raw_err = abs(c["abs_lift_raw"] - truth)
+    adj_err = abs(c["abs_lift"] - truth)
+    assert raw_err > 5 * c["abs_se_raw"]  # pooling biases the naive difference
+    assert adj_err < raw_err / 2  # adjusting for f0 removes most of it
+    shift = pd.Series(c["shift_by_feature"])
+    assert shift.abs().idxmax() == "f0"
