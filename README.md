@@ -1,6 +1,6 @@
 # Causal Inference and Uplift Modeling on Advertising Data
 
-I knew the true effect from a randomized test, broke the randomization on purpose, and showed which observational methods got the answer back.
+I measure the true effect of ads from a randomized test. Next, I break the randomization on purpose to see which observational methods get that answer back.
 
 Data: [Criteo Uplift Prediction v2.1](https://ailab.criteo.com/criteo-uplift-prediction-dataset/), 13,979,592 users from randomized ad incrementality tests (85% treated, 15% control).
 
