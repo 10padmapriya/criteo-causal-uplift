@@ -24,12 +24,16 @@ These steps run the PySpark rebuild. To reproduce the finished analysis, follow 
 
 ```bash
 brew install python@3.11 openjdk@17
-export JAVA_HOME=$(/usr/libexec/java_home -v 17)   # add to ~/.zshrc
+# add both lines to ~/.zshrc (brew's JDK is not visible to /usr/libexec/java_home)
+export JAVA_HOME=$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home
+export PATH=$JAVA_HOME/bin:$PATH
 
 make setup   # .venv with pinned requirements
 make java    # confirms Java 17 for PySpark
 make data    # downloads ~311 MB, writes data/criteo_full.parquet and data/criteo_10pct.parquet
-make spark   # PySpark full data counts, rates, SRM, feature means; cross checked against pandas
+make experiment  # SRM, balance, ITT, MDE, Holm, CUPED, effect on exposed, peeking (sample and full)
+make spark   # PySpark counts, rates, SRM, feature means, ITT; cross checked against pandas
+make nb01    # runs notebooks/01_experiment.ipynb on the full data
 make test    # pytest on synthetic data with known effects
 make all     # lint, test, data, and later every phase
 ```

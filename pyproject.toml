@@ -12,6 +12,9 @@ extend-exclude = ["ab_test"]  # self-contained, has its own environment
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "NPY"]
 
+[tool.ruff.lint.per-file-ignores]
+"notebooks/*.ipynb" = ["E402"]  # sys.path setup must precede src imports
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
