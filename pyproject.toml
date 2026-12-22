@@ -7,6 +7,7 @@ requires-python = ">=3.11,<3.12"
 line-length = 100
 target-version = "py311"
 extend-include = ["*.ipynb"]
+extend-exclude = ["ab_test"]  # self-contained, has its own environment
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "NPY"]

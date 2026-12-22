@@ -31,3 +31,18 @@ jobs:
 
       - name: Test
         run: pytest
+
+  ab-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ab_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Test
+        run: |
+          uv sync --frozen
+          uv run --frozen pytest

@@ -1,0 +1,5 @@
+metric,arm,users,events,rate_pct,ci_low_pct,ci_high_pct,ci_width_pct
+Visit rate,Treatment,11882655,576824,4.8543,4.8421,4.8666,0.0245
+Visit rate,Control,2096937,80105,3.8201,3.7942,3.846,0.0518
+Conversion rate,Treatment,11882655,36711,0.3089,0.3058,0.3121,0.0063
+Conversion rate,Control,2096937,4063,0.1938,0.1878,0.1997,0.0119

@@ -1,7 +1,9 @@
 # data never committed
 data/*
 !data/.gitkeep
+ab_test/data/
 *.csv.gz
+*.duckdb
 *.parquet
 
 # python

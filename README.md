@@ -4,7 +4,19 @@ I knew the true effect from a randomized test, broke the randomization on purpos
 
 Data: [Criteo Uplift Prediction v2.1](https://ailab.criteo.com/criteo-uplift-prediction-dataset/), 13,979,592 users from randomized ad incrementality tests (85% treated, 15% control).
 
-> Work in progress. Results tables, charts and the dashboard link land here as each phase finishes.
+## Finished: the A/B test analysis
+
+**Showing ads raised site visits by 27.1% (95% CI 26.2% to 28.0%) and conversions by 59.4% (54.4% to 64.7%)** across 13,979,592 randomized users.
+
+- CUPED narrowed the visit CI by 13.5% but also moved the lift from +1.03 to +0.70 points. I traced the shift to small imbalances in two strongly predictive features that the usual balance check passes.
+- Comparing exposed with unexposed users overstates the visit effect 37x, because ads reach already active users.
+- All aggregation is DuckDB SQL. The heaviest query covers about 168M rows in about 8.5 s on a laptop.
+
+Read the [two page write up](ab_test/reports/writeup.pdf), the [notebook with outputs](ab_test/notebooks/01_experiment.ipynb), the [SQL](ab_test/sql) or the [full summary](ab_test/README.md).
+
+## In progress: recovering the effect without randomization
+
+The rest of this repo rebuilds the pipeline with PySpark cross checks, then moves on to observational methods, uplift models and targeting. Results land here as each phase finishes.
 
 ## Quickstart (Mac)
 
@@ -38,7 +50,7 @@ src/
 tests/              synthetic data with a known effect, one test file per module
 notebooks/          01_experiment, 02_observational, 03_uplift (call src/ only)
 app/                Streamlit ROI dashboard
-reports/            memo, data card, interview prep
+reports/            memo, data card
 config.yaml         seeds, paths, sample sizes
 ```
 
