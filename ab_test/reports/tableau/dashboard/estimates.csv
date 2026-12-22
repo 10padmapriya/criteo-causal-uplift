@@ -1,0 +1,7 @@
+metric,estimate,primary,abs_lift_pp,abs_ci_low_pp,abs_ci_high_pp,rel_lift_pct,rel_ci_low_pct,rel_ci_high_pct,p_value,rel_ci_width_pct
+Visit rate,"ITT, normal CI",True,1.0342,1.0056,1.0629,27.07,26.16,28.0,0.0,1.84
+Visit rate,"ITT, bootstrap CI",False,1.0342,1.0057,1.0636,27.07,26.16,28.02,0.0,1.86
+Visit rate,CUPED adjusted,False,0.698,0.6732,0.7228,18.27,17.62,18.92,,1.3
+Conversion rate,"ITT, normal CI",True,0.1152,0.1085,0.1219,59.45,54.37,64.69,7.308263285838683e-179,10.32
+Conversion rate,"ITT, bootstrap CI",False,0.1152,0.1085,0.122,59.45,54.43,64.75,7.308263285838683e-179,10.32
+Conversion rate,CUPED adjusted,False,0.0916,0.0852,0.098,47.27,43.98,50.55,,6.57
